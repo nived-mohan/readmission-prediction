@@ -26,12 +26,15 @@ def clean(df):
     # 4. Drop columns we won't use
     df = df.drop(columns=["weight", "readmitted", "encounter_id"])
 
-    # 5. Drop columns with only one value (they carry no information)
+    # 5. Fill missing categories before dropping constants. Otherwise a
+    # categorical column that is constant in a small sample can be dropped
+    # and then referenced by the fill loop below.
+    for col in CAT_FILL_COLS:
+        if col in df:
+            df[col] = df[col].fillna("Unknown")
+
+    # 6. Drop columns with only one value (they carry no information)
     constant_cols = [c for c in df.columns if df[c].nunique() == 1]
     df = df.drop(columns=constant_cols)
-
-    # 6. Missing categories become their own "Unknown" group
-    for col in CAT_FILL_COLS:
-        df[col] = df[col].fillna("Unknown")
 
     return df.reset_index(drop=True)

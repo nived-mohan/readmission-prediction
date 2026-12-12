@@ -1,0 +1,118 @@
+# Hospital readmission prediction
+
+An educational machine-learning project that ranks hospital encounters by the chance of a diabetes patient being readmitted within 30 days. The API and Docker image are ready for local use; **there is no hosted demo yet**.
+
+## Problem
+
+The target is `readmitted == "<30"`. Only about 11% of encounters are positive, so this project reports PR-AUC and ROC-AUC rather than accuracy. It is a learning project, not a clinical tool.
+
+## Data
+
+The project uses the UCI Diabetes 130-US Hospitals dataset (1999–2008), containing 101,766 encounters and 50 columns. After removing expired/hospice discharges, invalid gender rows, and uninformative columns, 99,340 rows and 46 columns remain. The data is licensed CC BY 4.0. The raw CSVs belong in `data/raw/` and are intentionally excluded from Git.
+
+Citation: Clore, J., Cios, K., DeShazo, J., & Strack, B. (2014). *Diabetes 130-US Hospitals for Years 1999-2008* [Dataset]. UCI Machine Learning Repository. [https://doi.org/10.24432/C5230J](https://doi.org/10.24432/C5230J).
+
+## Approach
+
+- Cleaning is shared by the notebooks and API in `src/cleaning.py`. Only `?` is missing; `None` is preserved as a meaningful category.
+- Patients, not rows, are assigned to the 80/20 split. The training set has 79,567 encounters from 55,989 patients; the test set has 19,773 encounters from 13,998 patients. Patient overlap is zero.
+- `patient_nbr` is used only for grouping and never as a feature. Admission, discharge, and source ID codes are treated as categories.
+- Feature engineering adds age midpoint, prior visit totals, medication counts, lab-tested flags, and broad ICD-9 diagnosis groups.
+- Models are compared with five-fold patient-grouped cross-validation on training data. The LightGBM pipeline uses one-hot encoding, scaling, class weights, and `subsample_freq=1`.
+- A 5:1 false-negative-to-false-positive cost assumption selects the decision threshold from training out-of-fold scores. The test set is kept out of tuning and threshold selection.
+
+## Results
+
+Five-fold patient-grouped CV comparison on the training set:
+
+| Model | ROC-AUC | PR-AUC |
+| --- | ---: | ---: |
+| Dummy (prior) | 0.500 | 0.114 |
+| Logistic Regression (original features) | 0.653 | 0.210 |
+| Logistic Regression (engineered features) | 0.661 | 0.213 |
+| Random Forest (engineered) | 0.670 | 0.217 |
+| LightGBM (engineered) | 0.675 | 0.228 |
+| LightGBM with saved Optuna parameters (OOF) | 0.676 | 0.230 |
+
+The earlier 25-trial Optuna search recorded a best PR-AUC of 0.2278. The saved parameters were then applied to the corrected feature matrix with categorical ID codes; that fixed model produced OOF PR-AUC 0.230. No further parameter search was performed after the test results were seen.
+
+The corrected final model scored **ROC-AUC 0.681** and **PR-AUC 0.249** on the held-out test set (test positive rate 0.114). This PR-AUC is about 2.2 times the positive-class base rate.
+
+The training-only cost threshold is **0.56**. At that threshold, OOF precision is 0.228 and recall is 0.394; on the test set, precision is 0.232 and recall is 0.406, with about 19.9% of encounters flagged. This threshold is an assumption-driven illustration, not a clinical policy.
+
+The calibration curve sits below the ideal diagonal: the class-weighted model's scores tend to overstate observed readmission rates. The OOF Brier score is 0.203. SHAP ranks prior inpatient visits, discharge disposition, and total prior visits among the most influential features. SHAP values describe model behavior, not causes.
+
+Subgroup results are saved in [`docs/subgroup_results.csv`](docs/subgroup_results.csv). Results vary across age and race groups; for example, the 90–100 age bracket has ROC-AUC 0.536 and threshold recall 0.235 (547 encounters, 68 positives), while the `race=Unknown` group has recall 0.250 (447 encounters, 32 positives). These small groups have noisy estimates and should not be used to make eligibility or care decisions.
+
+Analysis plots:
+
+- [EDA missingness](docs/eda_missingness.png)
+- [EDA readmission rate by age](docs/eda_age.png)
+- [EDA readmission rate by prior visits](docs/eda_prior_visits.png)
+- [EDA readmission rate by length of stay](docs/eda_length_of_stay.png)
+- [EDA repeat encounters](docs/eda_repeat_encounters.png)
+- [Precision-recall curve](docs/pr_curve.png)
+- [Calibration curve](docs/calibration.png)
+- [SHAP summary](docs/shap_summary.png)
+
+## Limitations
+
+- Data comes from 130 US hospitals during 1999–2008; care practices and coding have changed.
+- Performance is modest, and tuning added little. Available fields carry limited signal.
+- Scores are not calibrated probabilities.
+- The threshold uses an assumed 5:1 cost ratio, not a clinical finding.
+- Subgroup estimates can be noisy, especially for smaller groups.
+- The model has not been validated on any hospital's current data and must not be used for clinical decisions.
+
+## Setup and run
+
+From this directory, create and activate the environment, then install the pinned dependencies:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Download `diabetic_data.csv` and `IDS_mapping.csv` from the [UCI dataset page](https://archive.ics.uci.edu/dataset/296/diabetes-130-us-hospitals-for-years-1999-2008) into `data/raw/`. Do not commit the source data.
+
+Run notebooks in order: `01_eda.ipynb`, `02_cleaning.ipynb`, `03_baseline.ipynb`, then `04_evaluation.ipynb`. The baseline notebook runs 25 Optuna trials only when `models/best_params.json` is absent; it saves parameters and the model so a restarted kernel does not repeat the search. Keep the held-out test set locked after the final evaluation.
+
+Start the API locally:
+
+```bash
+uvicorn app.main:app --reload
+```
+
+Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs), or send the synthetic example request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/predict \
+  -H 'Content-Type: application/json' \
+  -d @sample_request.json
+```
+
+Run the cleaning tests with `pytest tests/test_cleaning.py -q`. After training the local model, `pytest -q` also runs the API tests. The API tests skip cleanly when the ignored model artifact is absent. Build and start the local container with:
+
+```bash
+docker build -t readmission-api .
+docker run --rm -p 7860:7860 readmission-api
+```
+
+Then open [http://127.0.0.1:7860/docs](http://127.0.0.1:7860/docs). Model binaries and raw data are not tracked by Git; you must train the model locally before building the image.
+
+## Repository layout
+
+```text
+readmission-prediction/
+├── app/                     # FastAPI service
+├── data/raw/                # local source data; ignored by Git
+├── docs/                    # analysis plots and subgroup results
+├── models/                  # local model artifacts; ignored by Git
+├── notebooks/               # EDA, cleaning, baseline, and evaluation
+├── src/                     # shared cleaning and feature engineering
+├── tests/                   # cleaning and API tests
+├── Dockerfile
+├── requirements-api.txt
+└── requirements.txt
+```
