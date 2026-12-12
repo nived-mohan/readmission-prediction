@@ -1,6 +1,6 @@
 # Hospital readmission prediction
 
-An educational machine-learning project that ranks hospital encounters by the chance of a diabetes patient being readmitted within 30 days. The API and Docker image are ready for local use; **there is no hosted demo yet**.
+An educational machine-learning project that ranks hospital encounters by the chance of a diabetes patient being readmitted within 30 days. The API and Docker image are ready for local use; **there is no hosted demo**.
 
 ## Problem
 
@@ -64,19 +64,42 @@ Analysis plots:
 - Subgroup estimates can be noisy, especially for smaller groups.
 - The model has not been validated on any hospital's current data and must not be used for clinical decisions.
 
+## Run the notebooks in VS Code
+
+Open the `readmission-prediction` folder in VS Code. The raw data files must be in `data/raw/`:
+
+```text
+data/raw/diabetic_data.csv
+data/raw/IDS_mapping.csv
+```
+
+In the VS Code terminal, run these commands from this folder. Create the virtual environment only if `.venv` does not already exist:
+
+```bash
+# Run this line only if .venv does not exist yet:
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt -r requirements-api.txt
+```
+
+On Windows PowerShell, activate the environment with `\.venv\Scripts\Activate.ps1` instead. In each notebook, select the `.venv` Python interpreter as its kernel, then run notebooks in order: `01_eda.ipynb`, `02_cleaning.ipynb`, `03_baseline.ipynb`, and `04_evaluation.ipynb`.
+
+The baseline notebook runs 25 Optuna trials only when `models/best_params.json` is absent. When that file exists, it loads `best_params` and skips the search. If you see `NameError: name 'study' is not defined` in a separate artifact-save cell, do not reference `study.best_params`; `study` exists only during a fresh search. The notebook's final-fit cell reloads the saved parameters and saves the model. Keep the held-out test set locked after final evaluation.
+
 ## Setup and run
 
 From this directory, create and activate the environment, then install the pinned dependencies:
 
 ```bash
+# Run this line only if .venv does not exist yet:
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt -r requirements-api.txt
 ```
 
 Download `diabetic_data.csv` and `IDS_mapping.csv` from the [UCI dataset page](https://archive.ics.uci.edu/dataset/296/diabetes-130-us-hospitals-for-years-1999-2008) into `data/raw/`. Do not commit the source data.
 
-Run notebooks in order: `01_eda.ipynb`, `02_cleaning.ipynb`, `03_baseline.ipynb`, then `04_evaluation.ipynb`. The baseline notebook runs 25 Optuna trials only when `models/best_params.json` is absent; it saves parameters and the model so a restarted kernel does not repeat the search. Keep the held-out test set locked after the final evaluation.
+The notebook steps above assume you have already installed the dependencies and selected the `.venv` kernel. For a fresh environment or another machine, follow the setup commands here first.
 
 Start the API locally:
 
