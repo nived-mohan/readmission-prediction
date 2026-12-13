@@ -16,4 +16,4 @@ jobs:
           cache: "pip"
           cache-dependency-path: readmission-prediction/requirements-api.txt
       - run: pip install -r requirements-api.txt pytest
-      - run: pytest -q
+      - run: python -m pytest -q
