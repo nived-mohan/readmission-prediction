@@ -1,25 +1,99 @@
 # Hospital readmission prediction
 
-This repository contains an educational project that predicts 30-day readmission for diabetic hospital encounters. The full project, notebooks, API, Docker setup, tests, results, and dataset citation are in [`readmission-prediction/README.md`](readmission-prediction/README.md).
+Which patients with diabetes will be back in hospital within 30 days? This project cleans 101,766 real hospital visits, trains a LightGBM model on them, and serves it through a tested API and a browser demo.
 
-## Run it locally
+**[Try the live demo](https://nived-mohan.github.io/readmission-prediction/demo/)**
 
-The raw UCI CSV files are excluded from Git. Place `diabetic_data.csv` and `IDS_mapping.csv` in `readmission-prediction/data/raw/`, then open the `readmission-prediction` folder in VS Code. In its terminal, create/activate the environment and install packages:
+[![The demo: change a hospital visit and see the estimated chance of readmission](readmission-prediction/docs/demo.png)](https://nived-mohan.github.io/readmission-prediction/demo/)
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt -r requirements-api.txt
+This is a learning project on data from 1999–2008. It isn't validated for patient care and isn't medical advice.
+
+## Results
+
+Tested on 19,773 visits by 13,998 patients the model had never seen:
+
+| Measure | Result | For comparison |
+|---|---|---|
+| ROC-AUC | **0.681** (95% interval 0.669–0.694) | 0.500 is guessing |
+| PR-AUC | **0.249** (95% interval 0.225–0.275) | 0.114 is guessing |
+| Readmissions caught by flagging the riskiest 20% | **41%** | 20% if flagged at random |
+| Calibration error | **0.9 percentage points** | 32.1 before calibration |
+
+The model is modest, and most readmissions still go unflagged. These records only explain part of why people return.
+
+## What I took care with
+
+- **No patient in both sets.** One person can have many visits. Splitting by patient, not by row, stops the model from being tested on people it has already seen.
+- **Scores you can read as chances.** Class weights help the model rank patients, but push its scores far too high. Platt scaling, fitted on out-of-fold training predictions, brings them back in line with what really happened.
+- **A locked test set.** The threshold, calibration, and parameters were all chosen on training patients. The 95% intervals resample whole patients, because visits by one person are related.
+- **Race isn't needed.** In cross-validation the model scores the same without it (PR-AUC 0.230 both ways). It's still in this version so that the published results stay comparable, and it's the first thing I'd remove from a real one.
+
+![Calibration before and after](readmission-prediction/docs/calibration_test.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[101,766 visits] --> B[Clean and add features]
+    B --> C[Split by patient]
+    C --> D[Compare models with 5-fold CV]
+    D --> E[Tune LightGBM with Optuna]
+    E --> F[Calibrate and pick threshold]
+    F --> G[Test once]
+    F --> H[FastAPI service]
+    F --> I[Browser demo]
 ```
 
-Select `.venv` as the notebook kernel and run `01_eda.ipynb`, `02_cleaning.ipynb`, `03_baseline.ipynb`, and `04_evaluation.ipynb` in order. The full setup, API, Docker, and troubleshooting steps are in the [project README](readmission-prediction/README.md).
+The browser demo runs the real model, all 489 trees, in plain JavaScript. A test checks that it gives the same answers as Python.
 
-## Current results
+## Run it
 
-- Patient-grouped held-out test ROC-AUC: **0.681**
-- Patient-grouped held-out test PR-AUC: **0.249** (test base rate: 0.114)
-- Cost-assumption threshold: **0.56**, selected from training-only out-of-fold predictions
+The trained model is included, so the API works straight after cloning:
 
-This is a learning project, not a clinical tool. It has not been validated for use in patient care.
+```bash
+git clone https://github.com/nived-mohan/readmission-prediction.git
+cd readmission-prediction/readmission-prediction
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-api.txt pytest
+.venv/bin/pytest -q
+.venv/bin/uvicorn app.main:app
+```
 
-The raw dataset and trained model files are excluded from Git. Follow the project README to set up the data and model locally, run the API, and build the container. This is an educational project, not a clinical tool.
+Open http://127.0.0.1:8000/docs, or send the sample visit:
+
+```bash
+curl -X POST http://127.0.0.1:8000/predict -H 'Content-Type: application/json' -d @sample_request.json
+```
+
+```json
+{
+  "risk_score": 0.3826,
+  "readmission_probability": 0.084,
+  "average_probability": 0.114,
+  "flagged": false,
+  "threshold": 0.56,
+  "top_factors": [{"input": "number_inpatient", "effect": "lowers"}, "..."],
+  "note": "Educational model, not validated for patient care. Not medical advice."
+}
+```
+
+Impossible values, such as an unknown age bracket or −5 visits, get a 422 reply that says what to fix.
+
+**To retrain,** put the [UCI files](https://archive.ics.uci.edu/dataset/296/diabetes-130-us-hospitals-for-years-1999-2008) in `readmission-prediction/data/raw/`, install `requirements.txt`, then run `python -m src.train` (about 2 minutes) and `python -m src.export_demo`.
+
+## Where things are
+
+| Part | Files |
+|---|---|
+| Exploration and model comparison | `readmission-prediction/notebooks/` |
+| Cleaning, features, training, calibration | `readmission-prediction/src/` |
+| API and Dockerfile | `readmission-prediction/app/`, `readmission-prediction/Dockerfile` |
+| Tests, run on every push | `readmission-prediction/tests/`, `demo/parity.test.mjs` |
+| Browser demo | `demo/` |
+| Full method, model comparison, and subgroup results | [`readmission-prediction/README.md`](readmission-prediction/README.md) |
+
+## About
+
+Built by [Nived Mohan](https://www.linkedin.com/in/nived-mohan-23170432b/) to learn machine learning.
+
+Data: Clore, J., Cios, K., DeShazo, J., & Strack, B. (2014). *Diabetes 130-US Hospitals for Years 1999-2008*. UCI Machine Learning Repository. https://doi.org/10.24432/C5230J (CC BY 4.0).

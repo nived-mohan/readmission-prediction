@@ -1,6 +1,6 @@
 # Hospital readmission prediction
 
-An educational machine-learning project that ranks hospital encounters by the chance of a diabetes patient being readmitted within 30 days. The API and Docker image are ready for local use; **there is no hosted demo**.
+An educational machine-learning project that ranks hospital encounters by the chance of a diabetes patient being readmitted within 30 days. This page has the full method and results. For a quick overview and the [live demo](https://nived-mohan.github.io/readmission-prediction/demo/), see the [main README](../README.md).
 
 ## Problem
 
@@ -40,7 +40,13 @@ The corrected final model scored **ROC-AUC 0.681** and **PR-AUC 0.249** on the h
 
 The training-only cost threshold is **0.56**. At that threshold, OOF precision is 0.228 and recall is 0.394; on the test set, precision is 0.232 and recall is 0.406, with about 19.9% of encounters flagged. This threshold is an assumption-driven illustration, not a clinical policy.
 
-The calibration curve sits below the ideal diagonal: the class-weighted model's scores tend to overstate observed readmission rates. The OOF Brier score is 0.203. SHAP ranks prior inpatient visits, discharge disposition, and total prior visits among the most influential features. SHAP values describe model behavior, not causes.
+The class-weighted scores are far too high to read as chances: on the test set they are off by 32.1 percentage points on average. `src/train.py` fits Platt scaling on the training out-of-fold scores, which cuts that to 0.9 points and the Brier score from 0.205 to 0.095 (always predicting the base rate scores 0.101). Calibration does not change the ranking, so ROC-AUC, PR-AUC, and the flagged patients stay the same. The API returns both numbers.
+
+The 95% intervals on the test set, from resampling whole patients 1,000 times, are 0.669–0.694 for ROC-AUC and 0.225–0.275 for PR-AUC. All of these numbers are in [`docs/metrics.json`](docs/metrics.json).
+
+Leaving out race does not change cross-validated performance (ROC-AUC 0.676 and PR-AUC 0.230 with and without it). Run `python -m src.without_race` to check.
+
+SHAP ranks prior inpatient visits, discharge disposition, and total prior visits among the most influential features. SHAP values describe model behavior, not causes.
 
 Subgroup results are saved in [`docs/subgroup_results.csv`](docs/subgroup_results.csv). Results vary across age and race groups; for example, the 90–100 age bracket has ROC-AUC 0.536 and threshold recall 0.235 (547 encounters, 68 positives), while the `race=Unknown` group has recall 0.250 (447 encounters, 32 positives). These small groups have noisy estimates and should not be used to make eligibility or care decisions.
 
@@ -52,14 +58,15 @@ Analysis plots:
 - [EDA readmission rate by length of stay](docs/eda_length_of_stay.png)
 - [EDA repeat encounters](docs/eda_repeat_encounters.png)
 - [Precision-recall curve](docs/pr_curve.png)
-- [Calibration curve](docs/calibration.png)
+- [Calibration curve before calibration, training OOF](docs/calibration.png)
+- [Calibration before and after, test set](docs/calibration_test.png)
 - [SHAP summary](docs/shap_summary.png)
 
 ## Limitations
 
 - Data comes from 130 US hospitals during 1999–2008; care practices and coding have changed.
 - Performance is modest, and tuning added little. Available fields carry limited signal.
-- Scores are not calibrated probabilities.
+- Calibration was checked on the same 1999–2008 data. It may not hold for other hospitals or years.
 - The threshold uses an assumed 5:1 cost ratio, not a clinical finding.
 - Subgroup estimates can be noisy, especially for smaller groups.
 - The model has not been validated on any hospital's current data and must not be used for clinical decisions.
@@ -115,14 +122,18 @@ curl -X POST http://127.0.0.1:8000/predict \
   -d @sample_request.json
 ```
 
-Run the cleaning tests with `pytest tests/test_cleaning.py -q`. After training the local model, `pytest -q` also runs the API tests. The API tests skip cleanly when the ignored model artifact is absent. Build and start the local container with:
+Run every test with `pytest -q`. The trained model is in the repository, so the API tests run without the dataset.
+
+To retrain, calibrate, and test the model without the notebooks, run `python -m src.train`. Then `python -m src.export_demo` updates the browser demo.
+
+Build and start the local container with:
 
 ```bash
 docker build -t readmission-api .
 docker run --rm -p 7860:7860 readmission-api
 ```
 
-Then open [http://127.0.0.1:7860/docs](http://127.0.0.1:7860/docs). Model binaries and raw data are not tracked by Git; you must train the model locally before building the image.
+Then open [http://127.0.0.1:7860/docs](http://127.0.0.1:7860/docs). The raw data is not tracked by Git, and the image does not need it.
 
 ## Repository layout
 
@@ -131,9 +142,9 @@ readmission-prediction/
 ├── app/                     # FastAPI service
 ├── data/raw/                # local source data; ignored by Git
 ├── docs/                    # analysis plots and subgroup results
-├── models/                  # local model artifacts; ignored by Git
+├── models/                  # trained model, parameters, and settings
 ├── notebooks/               # EDA, cleaning, baseline, and evaluation
-├── src/                     # shared cleaning and feature engineering
+├── src/                     # cleaning, features, training, demo export
 ├── tests/                   # cleaning and API tests
 ├── Dockerfile
 ├── requirements-api.txt

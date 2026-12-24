@@ -1,6 +1,12 @@
+.pytest_cache/
 .venv/
 data/
-models/
 __pycache__/
 .ipynb_checkpoints/
 .DS_Store
+
+# Keep only the model files the API needs
+readmission-prediction/models/*
+!readmission-prediction/models/best_params.json
+!readmission-prediction/models/lgbm_pipeline.joblib
+!readmission-prediction/models/meta.json

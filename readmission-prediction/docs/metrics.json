@@ -1,0 +1,24 @@
+{
+  "test_roc_auc": 0.6812,
+  "test_pr_auc": 0.2485,
+  "test_base_rate": 0.1135,
+  "threshold": 0.56,
+  "test_precision": 0.232,
+  "test_recall": 0.4064,
+  "test_flagged_rate": 0.1988,
+  "calibration_error_before": 0.321,
+  "calibration_error_after": 0.0088,
+  "brier_before": 0.2048,
+  "brier_after": 0.0949,
+  "brier_always_base_rate": 0.1006,
+  "test_95_intervals": {
+    "roc_auc": [
+      0.669,
+      0.694
+    ],
+    "pr_auc": [
+      0.225,
+      0.275
+    ]
+  }
+}
