@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hospital readmission risk: live demo</title>
+<meta name="description" content="Change a hospital visit and see how a LightGBM model's 30-day readmission estimate moves. Runs entirely in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;700&display=swap">
+<style>
+  :root {
+    --ground: #eef3f4; --card: #ffffff; --ink: #10292f; --soft: #4b636a; --line: #cfdadd;
+    --teal: #0b6e7f; --rust: #b8401f; --track: #dde6e8;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.5 "Public Sans", system-ui, sans-serif; }
+  .page { max-width: 1080px; margin: 0 auto; padding: 48px 24px 56px; }
+  h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 12px; text-wrap: balance; }
+  header p { max-width: 62ch; margin: 0 0 8px; color: var(--soft); }
+  header .notice { color: var(--ink); font-weight: 600; }
+  a { color: var(--teal); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; margin: 32px 0; align-items: start; }
+  form, .result { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 24px; }
+  .result { position: sticky; top: 24px; }
+  h2 { font-size: 18px; margin: 0; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 20px; }
+  button { font: inherit; font-size: 15px; color: var(--teal); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 9px 14px; min-height: 44px; cursor: pointer; }
+  button:hover { border-color: var(--teal); }
+  .fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  .fields > div { display: flex; flex-direction: column; justify-content: flex-end; }
+  .wide { grid-column: 1 / -1; }
+  label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+  select, input { width: 100%; font: inherit; color: var(--ink); background: #fff; border: 1px solid #93a7ad; border-radius: 6px; padding: 9px 10px; min-height: 44px; }
+  :focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
+  .fixed { font-size: 14px; color: var(--soft); margin: 20px 0 0; }
+  .chance { font-size: clamp(56px, 10vw, 84px); font-weight: 700; line-height: 1; letter-spacing: -0.04em; margin: 12px 0 8px; font-variant-numeric: tabular-nums; }
+  .result p { margin: 0; }
+  .result .chance { margin: 14px 0 12px; }
+  .scale { position: relative; height: 12px; border-radius: 6px; background: var(--track); margin: 28px 0 8px; }
+  .fill { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: var(--teal); }
+  .flagged .fill { background: var(--rust); }
+  .tick { position: absolute; top: -5px; width: 2px; height: 22px; background: var(--ink); }
+  .legend { font-size: 14px; color: var(--soft); }
+  .verdict { font-weight: 600; margin-top: 16px !important; color: var(--teal); }
+  .flagged .verdict { color: var(--rust); }
+  .why { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 20px; }
+  .why p { font-size: 14px; color: var(--soft); }
+  ul { list-style: none; margin: 12px 0 0; padding: 0; }
+  li { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--track); }
+  li b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .up { color: var(--rust); } .down { color: var(--teal); }
+  footer { color: var(--soft); max-width: 72ch; }
+  footer p { margin: 0 0 12px; }
+  @media (max-width: 760px) {
+    .page { padding: 28px 16px 40px; }
+    main { grid-template-columns: minmax(0, 1fr); }
+    .result { position: static; order: -1; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Will this patient be back within 30 days?</h1>
+    <p>A LightGBM model trained on 79,567 hospital visits by people with diabetes. Change the visit and watch the estimate move.</p>
+    <p class="notice">A learning project on 1999–2008 data. Don't use it for medical decisions.</p>
+  </header>
+
+  <main>
+    <form id="visit" autocomplete="off">
+      <h2>The visit</h2>
+      <div class="examples">
+        <button type="button" data-example="typical">Typical visit</button>
+        <button type="button" data-example="frequent">Frequent admissions</button>
+        <button type="button" data-example="short">Short first stay</button>
+      </div>
+      <div class="fields" id="fields"></div>
+      <p class="fixed">The model reads 44 inputs. The rest, including race and sex, stay at their most common value here.</p>
+    </form>
+
+    <section class="result" id="result" aria-labelledby="result-title">
+      <h2 id="result-title">Estimated chance of readmission</h2>
+      <div aria-live="polite">
+        <p class="chance" id="chance"></p>
+        <p id="plain"></p>
+      </div>
+      <div class="scale" aria-hidden="true"><div class="fill" id="fill"></div><div class="tick" id="average"></div></div>
+      <p class="legend" id="legend"></p>
+      <p class="verdict" id="verdict"></p>
+      <div class="why">
+        <h2>What moved it</h2>
+        <p id="why-note"></p>
+        <ul id="why"></ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>On 19,773 visits by patients the model had never seen, flagging the riskiest fifth caught 41% of readmissions. It still misses most of them (ROC-AUC 0.681), so a low estimate isn't a promise.</p>
+    <p>Everything runs in your browser and nothing you enter is sent anywhere. <a href="https://github.com/nived-mohan/readmission-prediction">Code and full results</a>. Built by <a href="https://www.linkedin.com/in/nived-mohan-23170432b/">Nived Mohan</a>.</p>
+    <p>Data: Clore et al. (2014), <a href="https://doi.org/10.24432/C5230J">Diabetes 130-US Hospitals</a>, UCI Machine Learning Repository, CC BY 4.0.</p>
+  </footer>
+</div>
+
+<script src="model.js"></script>
+<script src="predict.js"></script>
+<script>
+const TYPICAL = { ...MODEL.typical, insulin: "Steady" };
+const SCALE_END = 0.6;  // the model never goes above 60% on the test set
+
+const FIELDS = [
+  { id: "number_inpatient", label: "Hospital stays in the past year", max: 15 },
+  { id: "number_emergency", label: "Emergency visits in the past year", max: 20 },
+  { id: "discharge_disposition_id", label: "Discharged to", wide: true, options: {
+    1: "Home", 6: "Home, with home health care", 3: "Skilled nursing facility",
+    22: "Rehab facility", 2: "Another short-term hospital", 7: "Left against medical advice" } },
+  { id: "age", label: "Age", options: Object.fromEntries(
+    Array.from({ length: 10 }, (_, i) => [`[${i * 10}-${i * 10 + 10})`, `${i * 10} to ${i * 10 + 9}`])) },
+  { id: "time_in_hospital", label: "Days in hospital", min: 1, max: 14 },
+  { id: "diag_1", label: "Main diagnosis", wide: true, options: {
+    428: "Heart failure", 414: "Coronary artery disease", 486: "Pneumonia", "250.8": "Diabetes complication",
+    599: "Urinary tract infection", 715: "Osteoarthritis", 996: "Device or graft complication", V57: "Rehabilitation care" } },
+  { id: "number_diagnoses", label: "Diagnoses on record", min: 1, max: 16 },
+  { id: "num_medications", label: "Medications given", min: 1, max: 80 },
+  { id: "insulin", label: "Insulin", options: { No: "Not prescribed", Steady: "Same dose", Up: "Dose increased", Down: "Dose reduced" } },
+  { id: "A1Cresult", label: "A1C blood sugar test", options: { None: "Not tested", Norm: "Normal", ">7": "Above 7%", ">8": "Above 8%" } },
+];
+
+const EXAMPLES = {
+  typical: {},
+  frequent: { number_inpatient: 4, number_emergency: 2, discharge_disposition_id: "3", time_in_hospital: 7, number_diagnoses: 9, num_medications: 22, insulin: "Down" },
+  short: { age: "[40-50)", time_in_hospital: 1, diag_1: "414", number_diagnoses: 4, num_medications: 8, insulin: "No" },
+};
+
+const $ = id => document.getElementById(id);
+const percent = p => `${(p * 100).toFixed(1)}%`;
+
+for (const f of FIELDS) {
+  const box = document.createElement("div");
+  if (f.wide) box.className = "wide";
+  const label = document.createElement("label"), control = document.createElement(f.options ? "select" : "input");
+  label.htmlFor = control.id = f.id;
+  label.textContent = f.label;
+  if (f.options) for (const [value, text] of Object.entries(f.options)) control.add(new Option(text, value));
+  else Object.assign(control, { type: "number", min: f.min ?? 0, max: f.max, step: 1, inputMode: "numeric" });
+  box.append(label, control);
+  $("fields").append(box);
+}
+
+function fill(changes) {
+  for (const f of FIELDS) $(f.id).value = { ...TYPICAL, ...changes }[f.id];
+  show();
+}
+
+function read() {
+  const visit = {};
+  for (const f of FIELDS) {
+    const text = $(f.id).value;
+    if (f.options) visit[f.id] = text;
+    else {
+      const n = text === "" ? TYPICAL[f.id] : Math.round(Number(text));
+      visit[f.id] = Math.min(f.max, Math.max(f.min ?? 0, n));
+    }
+  }
+  return visit;
+}
+
+function chanceOf(visit) {
+  const record = { ...TYPICAL, ...visit };
+  // Keep the two summary fields true to the insulin choice.
+  record.diabetesMed = record.insulin === "No" ? "No" : "Yes";
+  record.change = record.insulin === "Up" || record.insulin === "Down" ? "Ch" : "No";
+  return predictReadmission(record);
+}
+
+const { slope, intercept } = MODEL.calibration;
+const flagLine = 1 / (1 + Math.exp(-(slope * Math.log(MODEL.threshold / (1 - MODEL.threshold)) + intercept)));
+
+function show() {
+  const visit = read(), chance = chanceOf(visit), flagged = chance >= flagLine;
+  $("chance").textContent = percent(chance);
+  $("plain").textContent = `The model expects about 1 in ${Math.round(1 / chance)} visits like this to lead to another stay within 30 days.`;
+  $("fill").style.width = `${Math.min(chance / SCALE_END, 1) * 100}%`;
+  $("average").style.left = `${MODEL.baseRate / SCALE_END * 100}%`;
+  $("legend").textContent = `The mark shows the average visit, ${percent(MODEL.baseRate)}. The bar ends at 60%.`;
+  $("result").classList.toggle("flagged", flagged);
+  $("verdict").textContent = flagged
+    ? `Flagged for follow-up: at or above the ${percent(flagLine)} cut-off.`
+    : `Not flagged: below the ${percent(flagLine)} cut-off.`;
+
+  // Put one input back to its typical value, and see how far the estimate moves.
+  const moves = FIELDS
+    .filter(f => String(visit[f.id]) !== String(TYPICAL[f.id]))
+    .map(f => ({ label: f.label, by: (chance - chanceOf({ ...visit, [f.id]: TYPICAL[f.id] })) * 100 }))
+    .filter(m => Math.abs(m.by) >= 0.05)
+    .sort((a, b) => Math.abs(b.by) - Math.abs(a.by)).slice(0, 5);
+  $("why-note").textContent = moves.length
+    ? "How many percentage points each change adds, compared with a typical visit."
+    : "This is close to a typical visit. Change something to see its effect.";
+  $("why").replaceChildren(...moves.map(m => {
+    const row = document.createElement("li"), by = document.createElement("b");
+    by.className = m.by > 0 ? "up" : "down";
+    by.textContent = `${m.by > 0 ? "+" : "−"}${Math.abs(m.by).toFixed(1)}`;
+    row.append(m.label, by);
+    return row;
+  }));
+}
+
+$("visit").addEventListener("input", show);
+$("visit").addEventListener("submit", e => e.preventDefault());
+document.querySelectorAll("[data-example]").forEach(b => b.addEventListener("click", () => fill(EXAMPLES[b.dataset.example])));
+fill(EXAMPLES.frequent);
+</script>
+</body>
+</html>
